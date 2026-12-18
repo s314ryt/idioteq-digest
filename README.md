@@ -14,6 +14,16 @@ stan wyslanych ID w `seen.json`.
   pinger cron-job.org co 30 min (+ reczny Run workflow). Nazwa workflow
   "hourly digest" jest historyczna.
 - `seen.json` — tworzony automatycznie po 1. runie
+- `.github/workflows/smtp-diagnostics.yml` — "IDIOTEQ SMTP diagnostics (no mail)",
+  TYLKO reczne uruchomienie (`workflow_dispatch`, brak crona, `permissions: {}`).
+  Sprawdza format sekretow (PASS/FAIL), TLS i samo logowanie SMTP na 465 i 587;
+  nie wysyla maila, nie czyta/nie zapisuje plikow repo, nie wypisuje sekretow.
+  Zachowany na przyszle awarie (`98301ef`). Wspolna grupa `concurrency: digest`
+  = nie koliduje z produkcja (czeka w kolejce).
+
+## Status (2026-12-18 19:06Z)
+DZIALA. Ostatni run produkcyjny #8458 SUCCESS (`83d5339`). Incydent SMTP z
+2026-12-17/18 zamkniety (sekcja "Incydenty").
 
 ## Harmonogram i wykrywanie bledow (stan 2026-11-15)
 - Rzeczywisty rytm: historia runow GitHub Actions z 2026-11-15 pokazuje
@@ -34,8 +44,65 @@ stan wyslanych ID w `seen.json`.
 
 ## Sekrety (Settings -> Secrets and variables -> Actions)
 - `MAIL_USER` = www.idioteq.com@gmail.com
-- `MAIL_PASS` = App Password Gmaila (16 znakow, bez spacji)
+- `MAIL_PASS` = App Password Gmaila (16 znakow, bez spacji); obecne haslo
+  aplikacji: `idioteq-digest-2026-12` (od 2026-12-18)
 - `MAIL_TO`   = www.idioteq.com@gmail.com
+
+## Kontrola SMTP po kazdej zmianie glownego hasla Google (OBOWIAZKOWA)
+Zmiana hasla konta www.idioteq.com@gmail.com automatycznie uniewaznia
+WSZYSTKIE hasla aplikacji, a Digest przestaje wysylac od najblizszego runu.
+1. Zaraz po zmianie hasla: zalogowany jako www.idioteq.com@gmail.com otworz
+   https://myaccount.google.com/apppasswords (jesli strona pisze "niedostepne",
+   najpierw sprawdz, czy wlaczona jest weryfikacja dwuetapowa).
+2. Utworz NOWE haslo aplikacji o nazwie `idioteq-digest-RRRR-MM`. Nie usuwaj
+   hasel aplikacji innych systemow IDIOTEQ.
+3. Wklej 16 znakow bez spacji tylko do
+   https://github.com/s314ryt/idioteq-digest/settings/secrets/actions/MAIL_PASS
+   (nie wysylaj go czatem/mailem, nie zapisuj w plikach).
+4. Actions -> "IDIOTEQ SMTP diagnostics (no mail)" -> Run workflow. Oczekiwane:
+   `PORT 465 AUTH PASS (SMTP 235)`. Wynik FAIL = nie generuj kolejnych hasel
+   w ciemno, tylko diagnozuj (patrz incydent ponizej).
+5. Sprawdz najblizszy automatyczny run digestu (:00/:30): `success`, w logu
+   `Wyslano N wpisow.` i commit `update seen state [skip ci]`.
+6. To samo konto ma tez inne integracje (raport tygodniowy / Apps Script w
+   repo idioteq-weekly-email): po zmianie hasla sprawdz, czy nie wymagaja
+   ponownej autoryzacji.
+
+Uwaga diagnostyczna: Gmail na bledne dane logowania odpowiada obecnie
+zerwaniem polaczenia (`SMTPServerDisconnected: Connection unexpectedly
+closed`) zamiast `535 BadCredentials`. To NIE jest awaria serwera ani blokada
+IP GitHuba; zweryfikowane 2026-12-18 tym samym wynikiem dla nieistniejacego
+konta z innego IP.
+
+## Incydenty
+
+### IDQ-2026-12-17-01 | 2026-12-17/18: brak digestow przez 24 h (ZAMKNIETY 2026-12-18)
+- Skutek: 48 nieudanych runow, #8410 (2026-12-17 19:00Z) do #8457
+  (2026-12-18 18:30Z). Zadna tresc nie przepadla, bo `seen.json` nie byl
+  aktualizowany przy bledzie.
+- Przyczyna: zmiana glownego hasla Google 2026-12-17 o 19:46 (PL) uniewaznila
+  haslo aplikacji w `MAIL_PASS`. Podmiana sekretu 2026-12-18 o 09:30Z nie
+  pomogla: wpisana wartosc nie byla waznym haslem aplikacji tego konta.
+- Diagnostyka: logi produkcji pokazywaly od 1. awarii ten sam blad AUTH
+  (`SMTPServerDisconnected`). Workflow `smtp-diagnostics.yml` (#1):
+  MAIL_USER PASS, format MAIL_PASS PASS, TLS OK, AUTH FAIL na 465 i 587. Probe
+  z nieistniejacym kontem z innego IP dala ten sam wynik, czyli Gmail odrzuca
+  dane logowania. To nie jest blokada IP ani konta.
+- Naprawa: Owner wygenerowal nowe haslo aplikacji `idioteq-digest-2026-12`
+  i wkleil je do `MAIL_PASS` (2026-12-18 18:46Z). Diagnostyka #2: AUTH PASS
+  (SMTP 235) na 465 i 587.
+- Potwierdzenie produkcyjne: run #8458 (2026-12-18 19:00Z, automatyczny
+  cron-job.org) SUCCESS, `Wyslano 388 wpisow.` (zalegly digest), stan zapisany
+  w commicie `83d5339`.
+- Learnings:
+  1. Kazda zmiana hasla Google = obowiazkowa procedura z sekcji wyzej.
+  2. `SMTPServerDisconnected` przy AUTH = odrzucone dane logowania.
+  3. Kontrola formatu sekretu (16 znakow) nie dowodzi, ze to wazne haslo
+     aplikacji wlasciwego konta. Rozstrzyga tylko workflow diagnostyczny.
+  4. Haslo aplikacji generuje Owner w oknie zalogowanym na konto idioteq. Ani
+     haslo konta, ani haslo aplikacji nie przechodza przez czat ani logi.
+  5. Awaria trwala okolo 24 h. Wykrywanie nieudanych runow nadal zalezy od
+     recznego przegladu (TO_VERIFY powiadomien w sekcji wyzej, nadal otwarte).
 
 ## Pierwszy run
 Seeduje stan (oznacza obecne wpisy jako widziane) i NIE wysyla maila.
