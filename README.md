@@ -36,8 +36,10 @@ DZIALA. Ostatni run produkcyjny #8458 SUCCESS (`83d5339`). Incydent SMTP z
 - Brak runow (np. pinger cron-job.org przestanie dzialac) NIE jest niczym
   wykrywany: repo nie ma wlasnego crona ani kontroli "dead man". Brak maila
   nie jest sygnalem bledu, bo zero nowych wpisow tez oznacza brak maila.
-- TO_VERIFY: czy ktokolwiek dostaje powiadomienia o nieudanych runach
-  (ustawienia powiadomien GitHub) i o bledach wywolan po stronie cron-job.org.
+- Powiadomienia GitHub o nieudanych runach docieraja (potwierdzone przy
+  incydencie IDQ-2026-12-17-01, 2026-12-18).
+- TO_VERIFY: czy ktokolwiek dostaje powiadomienia o bledach wywolan po stronie
+  cron-job.org.
 - TO_VERIFY: czy maile digestu (nadawca = odbiorca = skrzynka redakcji)
   trafiaja pod etykiete Gmail DIGEST i mieszaja sie tam z inna poczta.
   Hipoteza z audytu 2026-08-31, niepotwierdzona; etykiet nie ustawia to repo.
@@ -70,39 +72,43 @@ WSZYSTKIE hasla aplikacji, a Digest przestaje wysylac od najblizszego runu.
 
 Uwaga diagnostyczna: Gmail na bledne dane logowania odpowiada obecnie
 zerwaniem polaczenia (`SMTPServerDisconnected: Connection unexpectedly
-closed`) zamiast `535 BadCredentials`. To NIE jest awaria serwera ani blokada
-IP GitHuba; zweryfikowane 2026-12-18 tym samym wynikiem dla nieistniejacego
-konta z innego IP.
+closed`) zamiast `535 BadCredentials`. Test z 2026-12-18 (ten sam wynik dla
+nieistniejacego konta z innego IP) wskazuje na odrzucenie danych logowania,
+ale NIE wyklucza definitywnie blokady IP.
 
 ## Incydenty
 
 ### IDQ-2026-12-17-01 | 2026-12-17/18: brak digestow przez 24 h (ZAMKNIETY 2026-12-18)
 - Skutek: 48 nieudanych runow, #8410 (2026-12-17 19:00Z) do #8457
-  (2026-12-18 18:30Z). Zadna tresc nie przepadla, bo `seen.json` nie byl
-  aktualizowany przy bledzie.
+  (2026-12-18 18:30Z). `seen.json` nie byl aktualizowany przy bledzie;
+  odzyskanie 388 wpisow potwierdzone, kompletnosc odzyskania NIE zostala
+  zweryfikowana.
 - Przyczyna: zmiana glownego hasla Google 2026-12-17 o 19:46 (PL) uniewaznila
   haslo aplikacji w `MAIL_PASS`. Podmiana sekretu 2026-12-18 o 09:30Z nie
   pomogla: wpisana wartosc nie byla waznym haslem aplikacji tego konta.
 - Diagnostyka: logi produkcji pokazywaly od 1. awarii ten sam blad AUTH
   (`SMTPServerDisconnected`). Workflow `smtp-diagnostics.yml` (#1):
   MAIL_USER PASS, format MAIL_PASS PASS, TLS OK, AUTH FAIL na 465 i 587. Probe
-  z nieistniejacym kontem z innego IP dala ten sam wynik, czyli Gmail odrzuca
-  dane logowania. To nie jest blokada IP ani konta.
+  z nieistniejacym kontem z innego IP dala ten sam wynik, co wskazuje na
+  odrzucenie danych logowania; test nie wykluczyl definitywnie blokady IP.
 - Naprawa: Owner wygenerowal nowe haslo aplikacji `idioteq-digest-2026-12`
   i wkleil je do `MAIL_PASS` (2026-12-18 18:46Z). Diagnostyka #2: AUTH PASS
   (SMTP 235) na 465 i 587.
 - Potwierdzenie produkcyjne: run #8458 (2026-12-18 19:00Z, automatyczny
   cron-job.org) SUCCESS, `Wyslano 388 wpisow.` (zalegly digest), stan zapisany
-  w commicie `83d5339`.
+  w commicie `83d5339`. Dostarczenie wiadomosci do Gmaila potwierdzone
+  niezaleznie.
 - Learnings:
   1. Kazda zmiana hasla Google = obowiazkowa procedura z sekcji wyzej.
-  2. `SMTPServerDisconnected` przy AUTH = odrzucone dane logowania.
+  2. `SMTPServerDisconnected` przy AUTH wskazuje zwykle na odrzucone dane
+     logowania, ale sam nie wyklucza blokady IP.
   3. Kontrola formatu sekretu (16 znakow) nie dowodzi, ze to wazne haslo
      aplikacji wlasciwego konta. Rozstrzyga tylko workflow diagnostyczny.
   4. Haslo aplikacji generuje Owner w oknie zalogowanym na konto idioteq. Ani
      haslo konta, ani haslo aplikacji nie przechodza przez czat ani logi.
-  5. Awaria trwala okolo 24 h. Wykrywanie nieudanych runow nadal zalezy od
-     recznego przegladu (TO_VERIFY powiadomien w sekcji wyzej, nadal otwarte).
+  5. Awaria trwala okolo 24 h, choc zostala zgloszona wczesniej:
+     powiadomienia GitHub o nieudanych runach docieraly. Czas trwania wynikal
+     z diagnozy i naprawy, nie z braku wykrycia.
 
 ## Pierwszy run
 Seeduje stan (oznacza obecne wpisy jako widziane) i NIE wysyla maila.
