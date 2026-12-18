@@ -1,0 +1,76 @@
+name: IDIOTEQ SMTP diagnostics (no mail)
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: digest
+  cancel-in-progress: false
+
+jobs:
+  smtp-auth-only:
+    if: github.repository == 's314ryt/idioteq-digest' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check SMTP TLS and authentication on 465 and 587
+        env:
+          MAIL_USER: ${{ secrets.MAIL_USER }}
+          MAIL_PASS: ${{ secrets.MAIL_PASS }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import smtplib
+          import ssl
+
+          host = "smtp.gmail.com"
+          user = os.environ.get("MAIL_USER", "")
+          password = os.environ.get("MAIL_PASS", "")
+          user_ok = user == "www.idioteq.com@gmail.com"
+          password_ok = len(password) == 16 and password.isascii() and not any(c.isspace() for c in password)
+          print("MAIL_USER expected account:", "PASS" if user_ok else "FAIL", flush=True)
+          print("MAIL_PASS expected format:", "PASS" if password_ok else "FAIL", flush=True)
+          if not user_ok or not password_ok:
+              raise SystemExit(2)
+
+          context = ssl.create_default_context()
+          def probe(port):
+              stage = "connect"
+              client = None
+              try:
+                  if port == 465:
+                      client = smtplib.SMTP_SSL(host, port, timeout=15, context=context)
+                  else:
+                      client = smtplib.SMTP(host, port, timeout=15)
+                      stage = "ehlo_before_tls"
+                      if client.ehlo()[0] != 250:
+                          print(f"PORT {port} EHLO FAIL", flush=True)
+                          return False
+                      stage = "starttls"
+                      client.starttls(context=context)
+                  stage = "ehlo_tls"
+                  if client.ehlo()[0] != 250:
+                      print(f"PORT {port} EHLO_TLS FAIL", flush=True)
+                      return False
+                  stage = "auth"
+                  code, _ = client.login(user, password)
+                  print(f"PORT {port} AUTH PASS (SMTP {code})", flush=True)
+                  return True
+              except smtplib.SMTPResponseException as exc:
+                  print(f"PORT {port} {stage} FAIL SMTP {exc.smtp_code}", flush=True)
+              except (OSError, smtplib.SMTPException) as exc:
+                  print(f"PORT {port} {stage} FAIL {type(exc).__name__}", flush=True)
+              except Exception:
+                  print(f"PORT {port} {stage} FAIL unexpected exception", flush=True)
+              finally:
+                  if client is not None:
+                      try:
+                          client.close()
+                      except Exception:
+                          pass
+              return False
+
+          results = [probe(465), probe(587)]
+          print("No mail submitted. No repository files read or written.", flush=True)
+          raise SystemExit(0 if any(results) else 1)
+          PY
